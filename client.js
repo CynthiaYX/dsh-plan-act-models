@@ -263,18 +263,37 @@ window.__ModuleLoader__.load({
       return { kind: 'route', route, scope, projectKey: key }
     }
 
+    /** The effort an open side pins through `effortOf`, or undefined. */
+    function mirrorOpenEffort(route, effortOf) {
+      if (route.reasoningEffort !== undefined) return route.reasoningEffort
+      if (effortOf === undefined) return undefined
+      let resolved
+      try {
+        resolved = effortOf(route)
+      } catch {
+        return undefined
+      }
+      const effort = mirrorText(resolved)
+      return effort === '' ? undefined : effort
+    }
+
     /**
-     * Browser twin of `sameTrack`: a configured route that leaves the effort
-     * empty follows the model default, and the Host writes that default back
-     * into the committed selection, so an empty configured effort matches any.
+     * Browser twin of `sameTrack`: either side may leave the effort open.
+     *
+     * A configured route without an effort follows the model default, and the
+     * Host records a selection the same way when the adapter supplied that
+     * default, so two open sides describe the same route. Two pinned efforts
+     * still have to agree — that is what keeps Plan and Act apart.
      */
-    function mirrorSameTrack(selection, wanted) {
+    function mirrorSameTrack(selection, wanted, effortOf) {
       const current = mirrorRoute(selection)
       const target = mirrorRoute(wanted)
       if (current === null || target === null) return false
       if (current.provider !== target.provider || current.model !== target.model) return false
-      if (target.reasoningEffort === undefined) return true
-      return current.reasoningEffort === target.reasoningEffort
+      const left = mirrorOpenEffort(current, effortOf)
+      const right = mirrorOpenEffort(target, effortOf)
+      if (left === undefined || right === undefined) return true
+      return left === right
     }
 
     /**
@@ -298,13 +317,16 @@ window.__ModuleLoader__.load({
      * Browser twin of `sessionTrack`: which track the committed selection sits
      * on, or null when it is none of them (`mode` only breaks a tie, and a
      * built-in wins a tie against a custom mode).
+     *
+     * `effortOf` narrows an open effort to the model's catalog default; without
+     * it an effort-less selection matches every track naming the same model.
      */
-    function mirrorTrackOf(selection, config, path, mode) {
+    function mirrorTrackOf(selection, config, path, mode, effortOf) {
       const current = mirrorRoute(selection)
       if (current === null) return null
       const matches = mirrorTracks(config).filter((track) => {
         const resolved = mirrorResolve(config, path, track.id)
-        return resolved.kind === 'route' && mirrorSameTrack(current, resolved.route)
+        return resolved.kind === 'route' && mirrorSameTrack(current, resolved.route, effortOf)
       })
       if (matches.length === 0) return null
       if (matches.length === 1) return matches[0].id
@@ -316,10 +338,12 @@ window.__ModuleLoader__.load({
     /**
      * Browser twin of `routeConflicts`: groups of tracks whose routes coincide.
      *
-     * `mirrorSameTrack` already treats an empty configured effort as "any", so
-     * two tracks that differ only by a blank effort land in one group — which is
+     * `mirrorSameTrack` treats an open effort on either side as "any", so two
+     * tracks that differ only by a blank effort land in one group — which is
      * exactly what the Host computes, and exactly what the user cannot tell
-     * apart when the dropdown switches between them.
+     * apart when the dropdown switches between them. The two-argument call is
+     * deliberate: conflicts are a property of the configuration, not of a
+     * session's catalog, so no `effortOf` narrows them.
      */
     function mirrorConflicts(config, path) {
       const order = mirrorTracks(config).map((track) => track.id)
@@ -357,6 +381,34 @@ window.__ModuleLoader__.load({
       const found = models.find((item) => item?.id === route.model)
       const name = found?.name
       return typeof name === 'string' && name.trim() !== '' ? name : route.model
+    }
+
+    /**
+     * The reasoning effort the catalog says this route runs at by default.
+     *
+     * Browser twin of the Host's `defaultEffortOf`. The Host records a selection
+     * without an effort when the adapter supplied the model's default, so an open
+     * side is a real route; reading the default keeps a track with a pinned effort
+     * distinguishable from its sibling instead of letting the open side match both.
+     *
+     * @returns the effort id, or undefined while the catalog is loading or the
+     *   model declares no default.
+     */
+    function mirrorCatalogEffort(catalog, route) {
+      if (route === null || route === undefined) return undefined
+      const groups = Array.isArray(catalog?.groups) ? catalog.groups : []
+      const group = groups.find((item) => item?.id === route.provider)
+      const models = Array.isArray(group?.models) ? group.models : []
+      const found = models.find((item) => item?.id === route.model)
+      const effort = found?.reasoning?.defaultEffort
+      return typeof effort === 'string' && effort.trim() !== '' ? effort.trim() : undefined
+    }
+
+    /** The `effortOf` resolver `mirrorTrackOf` needs, bound to one catalog. */
+    function mirrorEffortOf(catalog) {
+      return (route) => (route === null || route === undefined
+        ? undefined
+        : route.reasoningEffort ?? mirrorCatalogEffort(catalog, route))
     }
 
     /**
@@ -1271,7 +1323,7 @@ window.__ModuleLoader__.load({
       const mode = plan?.active === true ? 'plan' : 'act'
       const cwd = row?.cwd ?? ''
       const committed = selection?.next ?? selection?.lastUsed ?? null
-      const track = mirrorTrackOf(committed, value, cwd, mode)
+      const track = mirrorTrackOf(committed, value, cwd, mode, mirrorEffortOf(catalog))
 
       // Every track the menu offers: the two built-ins, then the user's own modes
       // in the order they were added. Resolution happens per track so an entry

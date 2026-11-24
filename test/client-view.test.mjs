@@ -47,6 +47,8 @@ function loadMirror() {
        mirrorMode,
        mirrorSameTrack,
        mirrorTrackOf,
+       mirrorCatalogEffort,
+       mirrorEffortOf,
        mirrorModes,
        mirrorModeName,
        mirrorCustomTracks,
@@ -313,16 +315,30 @@ test('the mirrored track finder matches lib/routing.mjs on every combination', (
   ]
   const paths = ['', 'C:/work', 'd:/repo', 'd:/repo/']
   const modes = ['plan', 'act', 'm1', 'm2']
-  for (const config of configs) {
-    for (const path of paths) {
-      for (const mode of modes) {
-        for (const selection of SELECTIONS) {
-          assert.equal(
-            mirror.mirrorTrackOf(selection, config, path, mode),
-            sessionTrack(selection, config, path, mode),
-            `mirror diverged from sessionTrack for ${JSON.stringify(selection)} with `
-            + `${JSON.stringify(config)} at ${path} in ${mode}`,
-          )
+  // The catalog default narrows an open effort, so the comparison has to run
+  // both with and without one: without it the open side is a wildcard, with it
+  // the selection lands on one track.
+  const resolvers = [
+    undefined,
+    () => 'max',
+    () => 'high',
+    (route) => (route.provider === 'q' ? 'low' : undefined),
+    () => {
+      throw new Error('boom')
+    },
+  ]
+  for (const resolve of resolvers) {
+    for (const config of configs) {
+      for (const path of paths) {
+        for (const mode of modes) {
+          for (const selection of SELECTIONS) {
+            assert.equal(
+              mirror.mirrorTrackOf(selection, config, path, mode, resolve),
+              sessionTrack(selection, config, path, mode, resolve),
+              `mirror diverged from sessionTrack for ${JSON.stringify(selection)} with `
+              + `${JSON.stringify(config)} at ${path} in ${mode} (effortOf ${String(resolve)})`,
+            )
+          }
         }
       }
     }
@@ -396,11 +412,32 @@ test('a custom mode has one tone of its own', () => {
   assert.notEqual(mirror.CUSTOM_TONE, 'custom')
 })
 
-test('mirrorSameTrack follows the effort only when the route pins one', () => {
-  assert.equal(mirror.mirrorSameTrack({ provider: 'p', model: 'm' }, { provider: 'p', model: 'm', reasoningEffort: 'max' }), false)
-  assert.equal(mirror.mirrorSameTrack({ provider: 'p', model: 'm', reasoningEffort: 'max' }, { provider: 'p', model: 'm' }), true)
+test('mirrorSameTrack leaves an open effort open on either side', () => {
+  const open = { provider: 'p', model: 'm' }
+  assert.equal(mirror.mirrorSameTrack(open, { provider: 'p', model: 'm', reasoningEffort: 'max' }), true)
+  assert.equal(mirror.mirrorSameTrack({ provider: 'p', model: 'm', reasoningEffort: 'max' }, open), true)
   assert.equal(mirror.mirrorSameTrack({ provider: 'p', model: 'm', reasoningEffort: 'max' }, { provider: 'p', model: 'm', reasoningEffort: 'max' }), true)
-  assert.equal(mirror.mirrorSameTrack({ provider: 'p', model: 'n' }, { provider: 'p', model: 'm' }), false)
+  assert.equal(mirror.mirrorSameTrack({ provider: 'p', model: 'm', reasoningEffort: 'max' }, { provider: 'p', model: 'm', reasoningEffort: 'high' }), false)
+  assert.equal(mirror.mirrorSameTrack({ provider: 'p', model: 'n' }, open), false)
+  // An effortOf resolver pins the open side instead of leaving it open.
+  assert.equal(mirror.mirrorSameTrack(open, { provider: 'p', model: 'm', reasoningEffort: 'max' }, () => 'high'), false)
+})
+
+test('mirrorEffortOf reads the catalog default and prefers a pinned effort', () => {
+  const catalog = {
+    groups: [
+      { id: 'p', models: [{ id: 'm', name: 'M', reasoning: { efforts: [{ id: 'high', name: 'high' }], defaultEffort: 'high' } }] },
+      { id: 'q', models: [{ id: 'n', name: 'N', reasoning: { efforts: [{ id: 'low', name: 'low' }] } }] },
+    ],
+  }
+  const effortOf = mirror.mirrorEffortOf(catalog)
+  assert.equal(mirror.mirrorCatalogEffort(catalog, { provider: 'p', model: 'm' }), 'high')
+  assert.equal(mirror.mirrorCatalogEffort(catalog, { provider: 'q', model: 'n' }), undefined, 'no declared default')
+  assert.equal(mirror.mirrorCatalogEffort(catalog, { provider: 'p', model: 'nope' }), undefined)
+  assert.equal(mirror.mirrorCatalogEffort(catalog, null), undefined)
+  assert.equal(mirror.mirrorCatalogEffort(null, { provider: 'p', model: 'm' }), undefined, 'catalog still loading')
+  assert.equal(effortOf({ provider: 'p', model: 'm' }), 'high')
+  assert.equal(effortOf({ provider: 'p', model: 'm', reasoningEffort: 'max' }), 'max', 'a pinned effort wins')
 })
 
 test('the control reads `模式：模型`', () => {
@@ -471,6 +508,11 @@ test('the mirrored collision report matches lib/mode-prompt.mjs', () => {
     undefined,
     // Plan and Act differ only by effort, so they are distinguishable.
     { plan: { provider: 'p', model: 'm' }, act: { provider: 'p', model: 'm' } },
+    // ...but an *open* Act next to a pinned Plan collides with everything, on
+    // both sides of the mirror: the configuration cannot promise which effort
+    // the session would end up on.
+    { plan: { provider: 'p', model: 'm', reasoningEffort: 'max' }, act: { provider: 'p', model: 'm' } },
+    { plan: { provider: 'p', model: 'm', reasoningEffort: 'max' }, act: { provider: 'p', model: 'm', reasoningEffort: 'high' } },
     // A custom mode aliased to a built-in.
     { ...pair(), modes: { m1: { name: '也是 Plan', provider: 'p', model: 'm', reasoningEffort: 'max' } } },
     // Two custom modes aliased to each other, on a route no built-in owns.

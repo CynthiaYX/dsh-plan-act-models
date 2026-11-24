@@ -418,6 +418,28 @@ test('a missing llm service lets the switch through to the Host validator', asyn
   await assert.doesNotReject(() => assertServable({ provider: 'p', model: 'm' }))
 })
 
+test('defaultEffortOf reports the catalog default, and only after a sweep', async () => {
+  const llm = {
+    listProviders: () => [{ id: 'p' }, { id: 'q' }],
+    listModels: async (id) => (id === 'p' ? [{ id: 'm' }] : [{ id: 'plain' }]),
+    resolveModelInfo: async (provider, model) =>
+      (model === 'm' ? { reasoning: { ...EFFORTS, defaultEffort: 'high' } } : { reasoning: EFFORTS }),
+  }
+  const { refresh, defaultEffortOf } = catalogOf(llm)
+
+  // No sweep has succeeded yet: no evidence either way, so no narrowing.
+  assert.equal(defaultEffortOf({ provider: 'p', model: 'm' }), undefined)
+
+  await refresh()
+  assert.equal(defaultEffortOf({ provider: 'p', model: 'm' }), 'high')
+  // A model whose adapter declares no default stays open.
+  assert.equal(defaultEffortOf({ provider: 'q', model: 'plain' }), undefined)
+  // An unknown provider or model is not an error, just no answer.
+  assert.equal(defaultEffortOf({ provider: 'p', model: 'nope' }), undefined)
+  assert.equal(defaultEffortOf({ provider: 'nope', model: 'm' }), undefined)
+  assert.equal(defaultEffortOf(null), undefined)
+})
+
 test('servableNow says nothing before the first successful sweep', () => {
   // "Not looked yet" is not "broken": the switcher must not refuse a route on an
   // answer the catalog never gave.

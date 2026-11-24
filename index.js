@@ -163,7 +163,20 @@ export function apply(ctx, config) {
   })
 
   const projections = () => ctx.get('sessionProjections')
-  const { servableNow, refresh } = createCatalog({ llm: () => ctx.get('llm'), ttlMs: CATALOG_TTL_MS })
+  const { servableNow, refresh, defaultEffortOf } = createCatalog({
+    llm: () => ctx.get('llm'),
+    ttlMs: CATALOG_TTL_MS,
+  })
+
+  /**
+   * The effort a route really runs at, for an open `reasoningEffort`.
+   *
+   * The Host records a selection without an effort when the adapter supplied the
+   * model's default, so "open" is a real route rather than a blank one. Falling
+   * back to the catalog default keeps a track with a pinned effort distinguishable
+   * from its sibling instead of letting the open side match either.
+   */
+  const effortOf = (route) => route?.reasoningEffort ?? defaultEffortOf(route)
   const select = createSwitcher({
     sessionController: () => ctx.get('sessionController'),
     projections,
@@ -217,6 +230,7 @@ export function apply(ctx, config) {
       selection: committedSelection(projections, session),
       planActive: planActiveOf(agent),
       remembered: remembered.get(session),
+      effortOf,
     })
   }
 
@@ -352,6 +366,7 @@ export function apply(ctx, config) {
       path: projectKey(session.header?.cwd ?? ''),
       current: committedSelection(projections, session),
       mode: MODE_PLAN,
+      effortOf,
     })
     reportIncomplete(MODE_PLAN, verdict)
     if (verdict.action !== 'select') return

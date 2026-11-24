@@ -192,6 +192,34 @@ test('matchingTracks lists every track a selection could belong to', () => {
   assert.deepEqual(matchingTracks(cfg, '', null), [])
 })
 
+test('an effort-less selection matches both tracks that share its model', () => {
+  // Plan and Act pin different efforts on the same model, so before the catalog
+  // default was consulted an open selection belonged to neither and the mode
+  // instruction was dropped for the whole session.
+  const cfg = reviewed()
+  const open = { provider: 'cline-pass', model: MODEL }
+  assert.deepEqual(matchingTracks(cfg, '', open), ['plan', 'act'])
+  // With the model default it narrows to the one track that would actually run.
+  assert.deepEqual(matchingTracks(cfg, '', open, () => 'high'), ['act'])
+  assert.deepEqual(matchingTracks(cfg, '', open, () => 'max'), ['plan'])
+  assert.deepEqual(matchingTracks(cfg, '', open, () => 'low'), [])
+})
+
+test('resolveMode honours effortOf when it breaks the tie', () => {
+  const cfg = config({
+    modes: { m1: { name: '审查', ...ACT_ROUTE } },
+    prompts: { act: '动手', m1: '只报告问题' },
+  })
+  const open = { provider: 'cline-pass', model: MODEL }
+  // Without a default, planActive decides between the built-ins; the remembered
+  // track still wins when it is among the matches.
+  assert.equal(resolveMode({ config: cfg, path: '', selection: open, planActive: true }), 'plan')
+  assert.equal(resolveMode({ config: cfg, path: '', selection: open, planActive: false }), 'act')
+  assert.equal(resolveMode({ config: cfg, path: '', selection: open, planActive: false, remembered: 'm1' }), 'm1')
+  // With the catalog default the match is unique, so nothing has to guess.
+  assert.equal(resolveMode({ config: cfg, path: '', selection: open, planActive: true, effortOf: () => 'high' }), 'act')
+})
+
 test('a project override changes which tracks a selection matches', () => {
   const cfg = config({
     projects: { 'c:/work': { mode: 'override', plan: REVIEW_ROUTE, act: ACT_ROUTE } },

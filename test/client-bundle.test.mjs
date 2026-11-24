@@ -683,6 +683,59 @@ test('the entries use the catalog display name when one exists', async () => {
   assert.equal(textOf(optionsOf(plan.element).plan), 'Plan：DeepSeek V4.1 Flash')
 })
 
+test('an effort-less selection lands on the track whose default it runs at', async () => {
+  // The reported bug. The Host records `{provider, model}` when the adapter
+  // supplied the reasoning effort, so the committed selection carries none while
+  // the configured Act route pins `high`. The chip used to call that 自定义.
+  const catalog = {
+    groups: [{
+      id: 'cline-pass',
+      models: [{
+        id: MODEL,
+        name: 'DeepSeek V4.1 Flash',
+        reasoning: { efforts: [{ id: 'max', name: 'max' }, { id: 'high', name: 'high' }], defaultEffort: 'high' },
+      }],
+    }],
+  }
+  const open = { next: { provider: 'cline-pass', model: MODEL }, lastUsed: null }
+  const { registered } = await mount(readyForm(ROUTE_PAIR), catalog, () => ({ ok: true, value: {} }))
+  const rendered = await openChip(
+    await renderChip(registered, {
+      sessionId: 's1',
+      row: { cwd: 'C:/work' },
+      plan: { active: false },
+      selection: open,
+    }),
+  )
+  const options = optionsOf(rendered.element)
+  assert.equal(textOf(triggerOf(rendered.element)), 'Act：DeepSeek V4.1 Flash')
+  assert.equal(options.custom, undefined, 'the placeholder must not appear')
+  assert.equal(options.act.props['aria-selected'], 'true')
+
+  // The same selection in plan mode with a `max` default is the Plan track even
+  // though Act pins a different effort: the default decides, not the mode.
+  const planDefault = {
+    groups: [{
+      id: 'cline-pass',
+      models: [{
+        id: MODEL,
+        name: 'DeepSeek V4.1 Flash',
+        reasoning: { efforts: [{ id: 'max', name: 'max' }], defaultEffort: 'max' },
+      }],
+    }],
+  }
+  const capped = await mount(readyForm(ROUTE_PAIR), planDefault, () => ({ ok: true, value: {} }))
+  const planned = await openChip(
+    await renderChip(capped.registered, {
+      sessionId: 's1',
+      row: { cwd: 'C:/work' },
+      plan: { active: false },
+      selection: open,
+    }),
+  )
+  assert.equal(textOf(triggerOf(planned.element)), 'Plan：DeepSeek V4.1 Flash')
+})
+
 test('a selection matching neither entry shows a disabled placeholder naming it', async () => {
   const { registered } = await mount(readyForm(ROUTE_PAIR), CATALOG, () => ({ ok: true, value: {} }))
   const rendered = await openChip(

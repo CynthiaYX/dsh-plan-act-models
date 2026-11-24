@@ -161,13 +161,42 @@ test('resolveTarget ignores a project entry in inherit mode', () => {
 
 // --- sameTrack / sessionTrack ---------------------------------------------
 
-test('sameTrack requires provider and model, but accepts any effort when none is pinned', () => {
+test('sameTrack requires provider and model, and compares two pinned efforts', () => {
   assert.equal(sameTrack(ACT_ROUTE, { provider: 'cline-pass', model: 'deepseek-v4.1-flash' }), true)
   // A pinned effort is compared: `high` is not the Plan route's `max`.
   assert.equal(sameTrack(ACT_ROUTE, PLAN_ROUTE), false)
-  assert.equal(sameTrack({ provider: 'cline-pass', model: 'deepseek-v4.1-flash' }, ACT_ROUTE), false)
+  assert.equal(sameTrack(PLAN_ROUTE, ACT_ROUTE), false)
   assert.equal(sameTrack({ provider: 'other', model: 'deepseek-v4.1-flash' }, ACT_ROUTE), false)
   assert.equal(sameTrack(null, ACT_ROUTE), false)
+})
+
+test('an open effort matches on either side, because both mean "the model default"', () => {
+  // The Host records a selection without an effort whenever the adapter supplied
+  // the model default, so the committed side can be the open one. Treating that
+  // as a mismatch is what made the composer chip fall back to 自定义。
+  const open = { provider: 'cline-pass', model: 'deepseek-v4.1-flash' }
+  assert.equal(sameTrack(open, ACT_ROUTE), true)
+  assert.equal(sameTrack(open, PLAN_ROUTE), true, 'open matches every effort, not just one')
+  assert.equal(sameTrack(ACT_ROUTE, open), true, 'and the comparison stays symmetric')
+  assert.equal(sameTrack(open, open), true)
+  assert.equal(sameTrack({ provider: 'other', model: 'deepseek-v4.1-flash' }, open), false, 'the model still has to match')
+})
+
+test('effortOf narrows an open side before the comparison', () => {
+  const open = { provider: 'cline-pass', model: 'deepseek-v4.1-flash' }
+  const defaultOf = (route) => (route.model === 'deepseek-v4.1-flash' ? 'high' : undefined)
+  assert.equal(sameTrack(open, ACT_ROUTE, defaultOf), true)
+  assert.equal(sameTrack(open, PLAN_ROUTE, defaultOf), false)
+  assert.equal(sameTrack(PLAN_ROUTE, open, defaultOf), false)
+  // A pinned effort is never asked for a default.
+  assert.equal(sameTrack(PLAN_ROUTE, ACT_ROUTE, defaultOf), false)
+  // An unknown default leaves the side open, which keeps the wildcard behaviour.
+  assert.equal(sameTrack({ provider: 'x', model: 'y' }, { provider: 'x', model: 'y', reasoningEffort: 'max' }, defaultOf), true)
+  // A resolver that throws must not decide which track a session is on.
+  const boom = () => {
+    throw new Error('boom')
+  }
+  assert.equal(sameTrack(open, ACT_ROUTE, boom), true)
 })
 
 test('sessionTrack names the track the selection sits on', () => {
@@ -175,6 +204,16 @@ test('sessionTrack names the track the selection sits on', () => {
   assert.equal(sessionTrack(ACT_ROUTE, config(), '/w', MODE_PLAN), MODE_ACT)
   assert.equal(sessionTrack({ provider: 'x', model: 'y' }, config(), '/w', MODE_PLAN), null)
   assert.equal(sessionTrack(null, config(), '/w', MODE_PLAN), null)
+})
+
+test('sessionTrack resolves an effort-less selection through the catalog default', () => {
+  // The reported bug: provider+model are exactly the Act route, the effort came
+  // from the adapter default, and the chip still said 自定义。
+  const open = { provider: 'cline-pass', model: 'deepseek-v4.1-flash' }
+  assert.equal(sessionTrack(open, config(), '/w', MODE_PLAN, () => 'high'), MODE_ACT)
+  assert.equal(sessionTrack(open, config(), '/w', MODE_PLAN), MODE_PLAN, 'without it the tie-break decides')
+  // A default no track pins leaves the selection off every track, as before.
+  assert.equal(sessionTrack(open, config(), '/w', MODE_PLAN, () => 'low'), null)
 })
 
 test('sessionTrack uses the committed mode only to break a tie', () => {
@@ -337,6 +376,23 @@ test('switchPlan keeps a hand-picked plan effort the configuration leaves open',
     action: 'pass',
     reason: 'on-track',
   })
+})
+
+test('switchPlan leaves an effort-less selection on Plan when the default says Plan', () => {
+  const open = { provider: 'cline-pass', model: 'deepseek-v4.1-flash' }
+  const enterPlan = (effortOf) => switchPlan({
+    enabled: true,
+    config: config(),
+    path: '/w',
+    current: open,
+    mode: MODE_PLAN,
+    effortOf,
+  })
+  // Adapter default = the Plan route's own effort: entering plan mode must not
+  // re-select and overwrite what the session already runs.
+  assert.deepEqual(enterPlan(() => 'max'), { action: 'pass', reason: 'on-track' })
+  // Default = Act's effort: the session is really on Act, so plan mode switches.
+  assert.equal(enterPlan(() => 'high').action, 'select')
 })
 
 test('switchPlan still corrects a hand-picked effort when one is pinned', () => {
