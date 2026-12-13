@@ -145,12 +145,17 @@ test('choosing an entry commits through the Host’s own session.selectModel', (
   assert.match(source, /code: 'NO_REMOTE'/)
 })
 
-test('the catalog is read through 0.3 remote.models with a 0.2 fallback', () => {
-  // `session.modelCatalog` disappeared in 0.2.3-alpha.3; reading it alone left
-  // the provider dropdown empty on 0.3. Declaring `remote.models` in `inject`
-  // is not an option: a 0.2 Host never registers it and would never activate.
-  assert.match(source, /function catalogRequestOf\(remote\)/)
-  assert.match(source, /remote\?\.models/)
+test('the catalog probe reaches the models namespace past the 0.3 inject guard', () => {
+  // 0.3.0-rc.1 keeps the catalog on the `models` Remote namespace but reflects
+  // a read of `remote.models` from a fiber that did not inject it as a throw,
+  // and declaring `remote.models` in `inject` would deactivate the plugin on a
+  // Host that lacks the namespace. So the probe reads the namespace through the
+  // root service's map, keeps the declared read guarded, and falls back to the
+  // 0.2 `session.modelCatalog` last.
+  assert.match(source, /function modelsNamespaceOf\(remote\)/)
+  assert.match(source, /try \{\n\s+const models = remote\?\.models/)
+  assert.match(source, /namespaces\.get\('models'\)/)
+  assert.match(source, /entry\?\.service \?\? entry/)
   assert.match(source, /models\.catalog\(\)/)
   assert.match(source, /session\.modelCatalog\(\)/)
   assert.match(source, /remote\.session\.selectModel\(request\)/)

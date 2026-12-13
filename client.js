@@ -35,16 +35,41 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The `models` Remote namespace, whichever way this Host exposes it.
+     *
+     * 0.3.0-rc.1 registers `models` but reflects a read of `remote.models` from
+     * a fiber that did not inject that namespace as a throw, not as undefined.
+     * `inject` cannot list `remote.models` either: a Host without the namespace
+     * would then never activate the plugin. The root `remote` service keeps the
+     * same namespace in its `namespaces` map, and that map read is not gated by
+     * the fiber's inject list, so it reaches `catalog()` on the rc.1 Host.
+     */
+    function modelsNamespaceOf(remote) {
+      try {
+        const models = remote?.models
+        if (models !== undefined && models !== null) return models
+      } catch {
+        // rc.1 reflects this read as `cannot get property "remote.models"`.
+      }
+      try {
+        const namespaces = remote?.namespaces
+        const entry = namespaces instanceof Map ? namespaces.get('models') : undefined
+        return entry?.service ?? entry
+      } catch {
+        return undefined
+      }
+    }
+
+    /**
      * The Host's model catalog, wherever this Harness generation serves it.
      *
      * 0.2.3-alpha.3 moved the catalog from `session.modelCatalog` to the
-     * `models` Remote namespace; the old method is gone. Probing instead of
-     * declaring `remote.models` in `inject` keeps the bundle usable on both
-     * sides: a 0.2 Host never registers that service, and waiting on it would
-     * leave the whole plugin inactive there.
+     * `models` Remote namespace, and 0.3.0-rc.1 keeps it there while dropping
+     * `session.modelCatalog` from the client session surface. The session call
+     * stays as the last resort for the 0.2 generation that still serves it.
      */
     function catalogRequestOf(remote) {
-      const models = remote?.models
+      const models = modelsNamespaceOf(remote)
       if (typeof models?.catalog === 'function') return models.catalog()
       const session = remote?.session
       if (typeof session?.modelCatalog === 'function') return session.modelCatalog()

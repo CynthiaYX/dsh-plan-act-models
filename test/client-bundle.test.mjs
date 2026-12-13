@@ -176,9 +176,12 @@ function rowId() {
  * @param selectModel - what `session.selectModel()` replies; `undefined` omits the method.
  * @param options.legacy - serve the catalog from `session.modelCatalog` (0.2)
  *   instead of `models.catalog` (0.3).
+ * @param options.guardedModels - make `remote.models` throw the way a 0.3 Host
+ *   reflects a namespace the fiber did not inject, and expose the same namespace
+ *   through `remote.namespaces`, the way that Host also does.
  * @returns the registered specs (with their component), the seats, the namespaces asked for, the calls made, and the faked pieces.
  */
-async function mount(form, catalog, selectModel, { legacy = false } = {}) {
+async function mount(form, catalog, selectModel, { legacy = false, guardedModels = false } = {}) {
   const declaration = await loadDeclaration()
   const react = fakeReact()
   const module = declaration.factory((specifier) => {
@@ -204,6 +207,16 @@ async function mount(form, catalog, selectModel, { legacy = false } = {}) {
     }
   }
 
+  const remote = { session, models }
+  if (guardedModels) {
+    Object.defineProperty(remote, 'models', {
+      get() {
+        throw new Error('Cannot get property "remote.models" without inject')
+      },
+    })
+    remote.namespaces = new Map([['models', { service: models }]])
+  }
+
   const ctx = {
     configForms: {
       get(namespace) {
@@ -222,7 +235,7 @@ async function mount(form, catalog, selectModel, { legacy = false } = {}) {
         return () => {}
       },
     },
-    remote: { session, models },
+    remote,
   }
 
   module.apply(ctx)
@@ -703,6 +716,41 @@ test('the catalog still loads from session.modelCatalog on a 0.2 Host', async ()
     }),
   )
   assert.equal(textOf(optionsOf(plan.element).plan), 'Plan：DeepSeek V4.1 Flash')
+})
+
+test('the catalog probe survives the 0.3 inject guard', async () => {
+  // 0.3.0-rc.1 serves the catalog on the `models` Remote namespace, but a read
+  // of `remote.models` from a fiber that did not inject it throws. An unguarded
+  // probe threw inside both slot effects, so the renderer abdicated
+  // `settings.section` and `conversation.input.right` for the rest of the page's
+  // life: the settings page and the chip vanished. The namespace map is the
+  // reachable route there, and it is what this Host actually serves `catalog()`
+  // from.
+  const { registered } = await mount(readyForm(ROUTE_PAIR), CATALOG, () => ({ ok: true, value: {} }), {
+    guardedModels: true,
+  })
+  const settings = await renderSettings(registered, ROUTE_PAIR)
+  assert.ok(settings.element, 'the settings page must still render under the guard')
+  assert.doesNotMatch(
+    textOf(settings.element),
+    /没有提供模型目录接口/,
+    'the namespace map must supply the catalog',
+  )
+  const plan = await openChip(
+    await renderChip(registered, {
+      sessionId: 's1',
+      row: { cwd: 'C:/work' },
+      plan: { active: true },
+      selection: ON_PLAN,
+    }),
+  )
+  assert.equal(textOf(optionsOf(plan.element).plan), 'Plan：DeepSeek V4.1 Flash')
+})
+
+test('a Host with no catalog API says so instead of rendering empty pickers', async () => {
+  const { registered } = await mount(readyForm(ROUTE_PAIR), undefined, () => ({ ok: true, value: {} }))
+  const settings = await renderSettings(registered, ROUTE_PAIR)
+  assert.match(textOf(settings.element), /没有提供模型目录接口/)
 })
 
 test('an effort-less selection lands on the track whose default it runs at', async () => {
