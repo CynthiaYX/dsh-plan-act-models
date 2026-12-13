@@ -36,6 +36,23 @@ test('committedSelection reports nothing for a cold session', () => {
   assert.equal(committedSelection(() => ({ stateOf: () => { throw new Error('gone') } }), AGENT.session), null)
 })
 
+test('committedSelection prefers the Agent’s own model.current()', () => {
+  // 0.3 deprecates sessionProjections.stateOf; the Agent accessor is the same
+  // `pending ?? lastUsed` value without the warning.
+  const agent = { ...AGENT, model: { current: () => ACT_ROUTE } }
+  const state = { pending: { provider: 'x', model: 'y' }, lastUsed: null }
+  assert.deepEqual(committedSelection(() => projectionsOf(state), AGENT.session, agent), ACT_ROUTE)
+})
+
+test('committedSelection falls back to the projection without model.current()', () => {
+  const state = { pending: ACT_ROUTE, lastUsed: null }
+  const broken = { ...AGENT, model: { current: () => { throw new Error('gone') } } }
+  const cold = { ...AGENT, model: { current: () => null } }
+  assert.deepEqual(committedSelection(() => projectionsOf(state), AGENT.session, { ...AGENT, model: {} }), ACT_ROUTE)
+  assert.deepEqual(committedSelection(() => projectionsOf(state), AGENT.session, broken), ACT_ROUTE)
+  assert.deepEqual(committedSelection(() => projectionsOf(state), AGENT.session, cold), ACT_ROUTE)
+})
+
 test('trackWord names the two mode ids', () => {
   assert.equal(trackWord('plan'), 'Plan')
   assert.equal(trackWord('act'), 'Act')

@@ -227,7 +227,7 @@ export function apply(ctx, config) {
     return resolveMode({
       config: cfg,
       path: rootOf(agent),
-      selection: committedSelection(projections, session),
+      selection: committedSelection(projections, session, agent),
       planActive: planActiveOf(agent),
       remembered: remembered.get(session),
       effortOf,
@@ -328,7 +328,7 @@ export function apply(ctx, config) {
         enabled: cfg.enabled,
         config: cfg,
         path: rootOf(agent),
-        current: committedSelection(projections, agent?.session),
+        current: committedSelection(projections, agent?.session, agent),
       })
       reportIncomplete(MODE_ACT, verdict)
       if (verdict.action !== 'select') return
@@ -364,7 +364,7 @@ export function apply(ctx, config) {
       enabled: cfg.enabled,
       config: cfg,
       path: projectKey(session.header?.cwd ?? ''),
-      current: committedSelection(projections, session),
+      current: committedSelection(projections, session, agent),
       mode: MODE_PLAN,
       effortOf,
     })
@@ -461,7 +461,12 @@ export function apply(ctx, config) {
   // new `apply` while Agent listeners may already be gone; adopt the Agents
   // that already exist so switching continues where it left off.
   try {
-    for (const agent of ctx.agents.roots?.() ?? []) attach(agent)
+    // `roots()` was never the 0.3 registry surface: it exposes `get`/`list`, and
+    // a silent skip here left already-created Sessions without listeners after
+    // a reload. `list()` includes subagents; `attach()` filters those itself.
+    const registry = ctx.agents
+    const agents = typeof registry?.list === 'function' ? registry.list() : registry?.roots?.()
+    for (const agent of agents ?? []) attach(agent)
   } catch (error) {
     report(error)
   }

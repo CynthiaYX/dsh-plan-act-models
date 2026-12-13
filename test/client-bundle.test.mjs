@@ -172,11 +172,13 @@ function rowId() {
 /**
  * Run `apply()` against a fake Host.
  * @param form - what `configForms.get()` returns.
- * @param catalog - what `modelCatalog()` resolves to; `undefined` omits the method.
+ * @param catalog - what the catalog call resolves to; `undefined` omits it.
  * @param selectModel - what `session.selectModel()` replies; `undefined` omits the method.
+ * @param options.legacy - serve the catalog from `session.modelCatalog` (0.2)
+ *   instead of `models.catalog` (0.3).
  * @returns the registered specs (with their component), the seats, the namespaces asked for, the calls made, and the faked pieces.
  */
-async function mount(form, catalog, selectModel) {
+async function mount(form, catalog, selectModel, { legacy = false } = {}) {
   const declaration = await loadDeclaration()
   const react = fakeReact()
   const module = declaration.factory((specifier) => {
@@ -189,7 +191,12 @@ async function mount(form, catalog, selectModel) {
   const seats = []
   const selected = []
   const session = {}
-  if (catalog !== undefined) session.modelCatalog = async () => ({ ok: true, value: catalog })
+  const models = {}
+  if (catalog !== undefined) {
+    const read = async () => ({ ok: true, value: catalog })
+    if (legacy) session.modelCatalog = read
+    else models.catalog = read
+  }
   if (selectModel !== undefined) {
     session.selectModel = async (request) => {
       selected.push(request)
@@ -215,7 +222,7 @@ async function mount(form, catalog, selectModel) {
         return () => {}
       },
     },
-    remote: { session },
+    remote: { session, models },
   }
 
   module.apply(ctx)
@@ -672,6 +679,21 @@ test('the entries read `模式：模型` with a full-width colon', async () => {
 
 test('the entries use the catalog display name when one exists', async () => {
   const { registered } = await mount(readyForm(ROUTE_PAIR), CATALOG, () => ({ ok: true, value: {} }))
+  const plan = await openChip(
+    await renderChip(registered, {
+      sessionId: 's1',
+      row: { cwd: 'C:/work' },
+      plan: { active: true },
+      selection: ON_PLAN,
+    }),
+  )
+  assert.equal(textOf(optionsOf(plan.element).plan), 'Plan：DeepSeek V4.1 Flash')
+})
+
+test('the catalog still loads from session.modelCatalog on a 0.2 Host', async () => {
+  // 0.2.3-alpha.3 moved the catalog to `remote.models`; the retired method is
+  // all an older Host serves, and the chip must keep working there.
+  const { registered } = await mount(readyForm(ROUTE_PAIR), CATALOG, () => ({ ok: true, value: {} }), { legacy: true })
   const plan = await openChip(
     await renderChip(registered, {
       sessionId: 's1',
@@ -1398,4 +1420,3 @@ test('distinct routes are never flagged', async () => {
   const settings = await settingsOf({ ...ROUTE_PAIR, modes: { m1: { name: '审查', ...MODE_ROUTE } } })
   assert.doesNotMatch(settings.text, /以下模式的模型与思考等级完全相同/)
 })
-

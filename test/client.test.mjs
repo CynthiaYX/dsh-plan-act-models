@@ -145,6 +145,17 @@ test('choosing an entry commits through the Host’s own session.selectModel', (
   assert.match(source, /code: 'NO_REMOTE'/)
 })
 
+test('the catalog is read through 0.3 remote.models with a 0.2 fallback', () => {
+  // `session.modelCatalog` disappeared in 0.2.3-alpha.3; reading it alone left
+  // the provider dropdown empty on 0.3. Declaring `remote.models` in `inject`
+  // is not an option: a 0.2 Host never registers it and would never activate.
+  assert.match(source, /function catalogRequestOf\(remote\)/)
+  assert.match(source, /remote\?\.models/)
+  assert.match(source, /models\.catalog\(\)/)
+  assert.match(source, /session\.modelCatalog\(\)/)
+  assert.match(source, /remote\.session\.selectModel\(request\)/)
+})
+
 test('the route payload omits an empty effort instead of sending one', () => {
   assert.match(source, /\.\.\.route\.reasoningEffort === undefined \? \{\} : \{ reasoningEffort: route\.reasoningEffort \}/)
 })

@@ -35,6 +35,23 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The Host's model catalog, wherever this Harness generation serves it.
+     *
+     * 0.2.3-alpha.3 moved the catalog from `session.modelCatalog` to the
+     * `models` Remote namespace; the old method is gone. Probing instead of
+     * declaring `remote.models` in `inject` keeps the bundle usable on both
+     * sides: a 0.2 Host never registers that service, and waiting on it would
+     * leave the whole plugin inactive there.
+     */
+    function catalogRequestOf(remote) {
+      const models = remote?.models
+      if (typeof models?.catalog === 'function') return models.catalog()
+      const session = remote?.session
+      if (typeof session?.modelCatalog === 'function') return session.modelCatalog()
+      return undefined
+    }
+
+    /**
      * The largest number of custom modes the page will hold.
      *
      * A cap rather than unlimited: every entry costs a row in a menu that opens
@@ -609,13 +626,12 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         let cancelled = false
-        const remote = props.remote
-        if (!remote?.session?.modelCatalog) {
+        const request = catalogRequestOf(props.remote)
+        if (request === undefined) {
           setCatalogError('当前宿主没有提供模型目录接口，只能手动填写。')
           return undefined
         }
-        remote.session
-          .modelCatalog()
+        request
           .then((response) => {
             if (cancelled) return
             if (!response?.ok) {
@@ -1579,12 +1595,11 @@ window.__ModuleLoader__.load({
         let catalogTask
         function loadCatalog() {
           if (catalogTask === undefined) {
-            const remote = ctx.remote
+            const request = catalogRequestOf(ctx.remote)
             catalogTask =
-              remote?.session?.modelCatalog === undefined
+              request === undefined
                 ? Promise.resolve(null)
-                : remote.session
-                    .modelCatalog()
+                : request
                     .then((response) => (response?.ok ? response.value : null))
                     .catch(() => null)
           }

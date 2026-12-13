@@ -171,6 +171,14 @@ function harness(overrides = {}) {
   if (!('sessionController' in overrides)) services.sessionController = selectModelService()
   else if (overrides.sessionController !== null) services.sessionController = overrides.sessionController
 
+  // 0.3's AgentRegistry exposes `list`, not `roots`. Both are offered unless a
+  // test pins one surface, so the fallback path stays exercised.
+  const agentRegistry = overrides.registry ?? {
+    list: () => overrides.rootList ?? roots,
+    roots: () => overrides.rootList ?? roots,
+    get: (id) => agents.get(id),
+  }
+
   const ctx = {
     get: (name) => services[name],
     on: (name, fn) => {
@@ -197,10 +205,7 @@ function harness(overrides = {}) {
       events.teardown = fn()
     },
     logger: { warn: (message) => warnings.push(message) },
-    agents: {
-      roots: () => overrides.rootList ?? roots,
-      get: (id) => agents.get(id),
-    },
+    agents: agentRegistry,
     fiber: {},
   }
 
@@ -284,6 +289,18 @@ test('apply attaches only tools/result on a Host without agent.model', () => {
 test('apply survives with no pre-existing Agents', () => {
   const { roots } = harness({ roots: [], rootList: [] })
   assert.equal(roots.length, 0)
+})
+
+test('apply adopts existing Agents through the 0.3 list() registry', () => {
+  const agent = newAgent('listed', { model: true })
+  harness({ registry: { list: () => [agent], get: () => agent } })
+  assert.deepEqual(agent.listeners.map((item) => item.name), ['tools/result', 'agent/status'])
+})
+
+test('apply keeps working when only the pre-0.3 roots() registry exists', () => {
+  const agent = newAgent('rooted', { model: true })
+  harness({ registry: { roots: () => [agent], get: () => agent } })
+  assert.deepEqual(agent.listeners.map((item) => item.name), ['tools/result', 'agent/status'])
 })
 
 test('apply registers one root-plane session/event listener', () => {
@@ -857,4 +874,3 @@ test('distinct routes are quiet', () => {
   const { warnings } = harness({ modes: { m1: { name: '审查', provider: 'local', model: 'reviewer' } } })
   assert.deepEqual(warnings, [])
 })
-
